@@ -20,6 +20,7 @@ import {
 import type {
   HouseViewportActions,
   LightingPreset,
+  RenderStyle,
   ViewMode,
   VisitorPose,
   WalkInputState,
@@ -29,6 +30,7 @@ interface Software3DViewportProps {
   viewMode: ViewMode;
   showRoof: boolean;
   lighting: LightingPreset;
+  renderStyle: RenderStyle;
   walkInputRef: React.MutableRefObject<WalkInputState>;
   actionsRef: React.MutableRefObject<HouseViewportActions | null>;
   onPoseUpdate: (pose: VisitorPose) => void;
@@ -154,6 +156,7 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
   viewMode,
   showRoof,
   lighting,
+  renderStyle,
   walkInputRef,
   actionsRef,
   onPoseUpdate,
@@ -166,6 +169,7 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
   const viewModeRef = useRef(viewMode);
   const showRoofRef = useRef(showRoof);
   const lightingRef = useRef(lighting);
+  const renderStyleRef = useRef(renderStyle);
   const onPoseUpdateRef = useRef(onPoseUpdate);
   const onDoorHoverRef = useRef(onDoorHover);
   const onRoomClickEnterRef = useRef(onRoomClickEnter);
@@ -174,6 +178,7 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
   viewModeRef.current = viewMode;
   showRoofRef.current = showRoof;
   lightingRef.current = lighting;
+  renderStyleRef.current = renderStyle;
   onPoseUpdateRef.current = onPoseUpdate;
   onDoorHoverRef.current = onDoorHover;
   onRoomClickEnterRef.current = onRoomClickEnter;
@@ -186,7 +191,7 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
     const modeChanged = prevModeRef.current !== viewMode;
     prevModeRef.current = viewMode;
     kickRef.current?.(modeChanged);
-  }, [viewMode, showRoof, lighting]);
+  }, [viewMode, showRoof, lighting, renderStyle]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -397,15 +402,27 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
       lastCamBasis = { rx, ry, rz, ux, uy, uz, fx, fy, fz, focal };
 
       // 1. Sky Background with true horizon position!
+      const style = renderStyleRef.current;
+      const isSketchUp = style === 'sketchup';
+      const isClay = style === 'clay';
+      const isEvening = lightingRef.current === 'evening';
       const horizonOffset = (fy / Math.max(0.25, Math.hypot(fx, fz))) * focal * 0.85;
       const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
       const hStop = Math.max(0.1, Math.min(0.92, 0.5 + horizonOffset / Math.max(1, height)));
-      skyGrad.addColorStop(0, lightCfg.skyTop);
-      skyGrad.addColorStop(hStop, lightCfg.skyHorizon);
-      skyGrad.addColorStop(
-        1,
-        lightingRef.current === 'evening' ? '#1e2722' : '#8f9e85'
-      );
+      if (isClay && !isEvening) {
+        skyGrad.addColorStop(0, '#fbfbfa');
+        skyGrad.addColorStop(hStop, '#f2f1ec');
+        skyGrad.addColorStop(1, '#e7e5de');
+      } else if (isSketchUp && !isEvening) {
+        // Classic SketchUp architectural sky & horizon
+        skyGrad.addColorStop(0, '#8fbbe3');
+        skyGrad.addColorStop(hStop, '#edf2f6');
+        skyGrad.addColorStop(1, '#cfd6c8');
+      } else {
+        skyGrad.addColorStop(0, lightCfg.skyTop);
+        skyGrad.addColorStop(hStop, lightCfg.skyHorizon);
+        skyGrad.addColorStop(1, isEvening ? '#1e2722' : '#8f9e85');
+      }
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, width, height);
 
@@ -469,14 +486,19 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
         }
         if (maxSX < -20 || minSX > width + 20 || maxSY < -20 || minSY > height + 20) return;
 
-        // Compute physically inspired shading
+        // Compute physically inspired shading (SketchUp / Clay / Realistic)
         let rr: number;
         let gg: number;
         let bb: number;
+        const isGlass = q.alpha < 0.98;
+        const baseR = isClay ? (isGlass ? 186 : 247) : q.r;
+        const baseG = isClay ? (isGlass ? 212 : 246) : q.g;
+        const baseB = isClay ? (isGlass ? 232 : 241) : q.b;
+
         if (q.unlit) {
-          rr = q.r;
-          gg = q.g;
-          bb = q.b;
+          rr = baseR;
+          gg = baseG;
+          bb = baseB;
         } else {
           // Use flipped normal when viewing backside of double-sided quad
           const nSign = facingDot < 0 ? -1 : 1;
@@ -486,19 +508,20 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
 
           const ndotl = Math.max(0, nx * lightCfg.sunDir.x + ny * lightCfg.sunDir.y + nz * lightCfg.sunDir.z);
           const hemi = 0.5 + 0.5 * ny;
-          const ao = q.isFloor ? 0.96 : Math.min(1, 0.8 + q.c.y * 0.12);
+          const ao = q.isFloor ? 0.97 : Math.min(1, 0.84 + q.c.y * 0.1);
+          const sunBoost = isSketchUp || isClay ? 1.28 : 1.0;
 
           let lr =
             (lightCfg.ambient * (hemi * lightCfg.hemiSkyRgb[0] + (1 - hemi) * lightCfg.hemiGroundRgb[0]) +
-              ndotl * lightCfg.sunIntensity * lightCfg.sunRgb[0]) *
+              ndotl * lightCfg.sunIntensity * sunBoost * lightCfg.sunRgb[0]) *
             ao;
           let lg =
             (lightCfg.ambient * (hemi * lightCfg.hemiSkyRgb[1] + (1 - hemi) * lightCfg.hemiGroundRgb[1]) +
-              ndotl * lightCfg.sunIntensity * lightCfg.sunRgb[1]) *
+              ndotl * lightCfg.sunIntensity * sunBoost * lightCfg.sunRgb[1]) *
             ao;
           let lb =
             (lightCfg.ambient * (hemi * lightCfg.hemiSkyRgb[2] + (1 - hemi) * lightCfg.hemiGroundRgb[2]) +
-              ndotl * lightCfg.sunIntensity * lightCfg.sunRgb[2]) *
+              ndotl * lightCfg.sunIntensity * sunBoost * lightCfg.sunRgb[2]) *
             ao;
 
           // Interior warm ceiling lamp lighting
@@ -520,36 +543,46 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
             lb += glow * 0.58;
           }
 
-          if (q.emissive) {
+          if (q.emissive && !isClay) {
             lr = Math.max(lr, q.emissive);
             lg = Math.max(lg, q.emissive * 0.95);
             lb = Math.max(lb, q.emissive * 0.85);
           }
 
-          rr = Math.min(255, Math.round(q.r * lr));
-          gg = Math.min(255, Math.round(q.g * lg));
-          bb = Math.min(255, Math.round(q.b * lb));
+          rr = Math.min(255, Math.round(baseR * lr));
+          gg = Math.min(255, Math.round(baseG * lg));
+          bb = Math.min(255, Math.round(baseB * lb));
         }
 
         // Distance atmospheric fog blend
+        const fogR = isClay && !isEvening ? 242 : isSketchUp && !isEvening ? 235 : lightCfg.fogRgb[0];
+        const fogG = isClay && !isEvening ? 241 : isSketchUp && !isEvening ? 240 : lightCfg.fogRgb[1];
+        const fogB = isClay && !isEvening ? 236 : isSketchUp && !isEvening ? 245 : lightCfg.fogRgb[2];
         if (avgCamDist > lightCfg.fogNear) {
           const ft = Math.min(1, (avgCamDist - lightCfg.fogNear) / (lightCfg.fogFar - lightCfg.fogNear));
-          rr = Math.round(rr + (lightCfg.fogRgb[0] - rr) * ft);
-          gg = Math.round(gg + (lightCfg.fogRgb[1] - gg) * ft);
-          bb = Math.round(bb + (lightCfg.fogRgb[2] - bb) * ft);
+          rr = Math.round(rr + (fogR - rr) * ft);
+          gg = Math.round(gg + (fogG - gg) * ft);
+          bb = Math.round(bb + (fogB - bb) * ft);
         }
 
         // Painter depth: Euclidean distance minus small layer bias
         const depth = avgCamDist - (q.bias ?? 0);
 
+        // SketchUp crisp ink outline stroke on every opaque quad (softer on floors)
+        let strokeColor: string | undefined;
+        if (isSketchUp || isClay) {
+          if (avgCamDist < 42) {
+            strokeColor = isClay ? '#16181a' : '#1e2124';
+          }
+        } else if (q.edgeColor && avgCamDist < 34) {
+          strokeColor = q.edgeColor;
+        }
+
         const poly: ProjectedPoly = {
           pts,
           depth,
           fill: `rgb(${rr},${gg},${bb})`,
-          stroke:
-            q.edgeColor && avgCamDist < 34
-              ? q.edgeColor
-              : undefined,
+          stroke: strokeColor,
           alpha: q.alpha,
           doorId: q.doorId,
           roomId: q.roomId,
@@ -596,7 +629,7 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
       opaqueList.sort((a, b) => b.depth - a.depth);
       glassList.sort((a, b) => b.depth - a.depth);
 
-      ctx.lineWidth = 0.75;
+      ctx.lineJoin = 'round';
       for (let i = 0; i < opaqueList.length; i++) {
         const poly = opaqueList[i];
         const pts = poly.pts;
@@ -608,7 +641,16 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
         ctx.fill();
         if (poly.stroke) {
           ctx.strokeStyle = poly.stroke;
-          ctx.globalAlpha = 0.2;
+          if (isClay) {
+            ctx.lineWidth = poly.isFloor ? 0.65 : 1.05;
+            ctx.globalAlpha = poly.isFloor ? 0.38 : 0.84;
+          } else if (isSketchUp) {
+            ctx.lineWidth = poly.isFloor ? 0.55 : 0.92;
+            ctx.globalAlpha = poly.isFloor ? 0.32 : 0.72;
+          } else {
+            ctx.lineWidth = 0.75;
+            ctx.globalAlpha = 0.2;
+          }
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
@@ -658,11 +700,49 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
         ctx.restore();
         if (poly.stroke) {
           ctx.strokeStyle = poly.stroke;
-          ctx.lineWidth = 0.9;
-          ctx.globalAlpha = 0.3;
+          ctx.lineWidth = isSketchUp || isClay ? 1.0 : 0.9;
+          ctx.globalAlpha = isClay ? 0.72 : isSketchUp ? 0.58 : 0.3;
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
+      }
+
+      // Draw classic SketchUp RGB origin axes (Orbit / Plan views)
+      if (!isWalk && (isSketchUp || isClay)) {
+        const drawAxis = (p0: Vec3, p1: Vec3, color: string, alpha: number, dashed = false) => {
+          const c0 = worldToCam(p0);
+          const c1 = worldToCam(p1);
+          if (c0.z < NEAR_CLIP && c1.z < NEAR_CLIP) return;
+          let a = c0;
+          let b = c1;
+          if (a.z < NEAR_CLIP) {
+            const t = (NEAR_CLIP - a.z) / (b.z - a.z);
+            a = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: NEAR_CLIP };
+          } else if (b.z < NEAR_CLIP) {
+            const t = (NEAR_CLIP - b.z) / (a.z - b.z);
+            b = { x: b.x + t * (a.x - b.x), y: b.y + t * (a.y - b.y), z: NEAR_CLIP };
+          }
+          const x0 = cxScreen + (a.x * focal) / a.z;
+          const y0 = cyScreen - (a.y * focal) / a.z;
+          const x1 = cxScreen + (b.x * focal) / b.z;
+          const y1 = cyScreen - (b.y * focal) / b.z;
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = 1.4;
+          if (dashed) ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+          ctx.restore();
+        };
+        const ay = 0.04;
+        drawAxis({ x: 0, y: ay, z: 0 }, { x: 16, y: ay, z: 0 }, '#dc2626', 0.85);
+        drawAxis({ x: -16, y: ay, z: 0 }, { x: 0, y: ay, z: 0 }, '#dc2626', 0.35, true);
+        drawAxis({ x: 0, y: ay, z: 0 }, { x: 0, y: ay, z: 14 }, '#16a34a', 0.85);
+        drawAxis({ x: 0, y: ay, z: -14 }, { x: 0, y: ay, z: 0 }, '#16a34a', 0.35, true);
+        drawAxis({ x: 0, y: 0, z: 0 }, { x: 0, y: 7.5, z: 0 }, '#2563eb', 0.8);
       }
 
       // Draw crisp floating room labels in Orbit / Plan mode (only when roof is OFF)
@@ -683,9 +763,14 @@ export const Software3DViewport: React.FC<Software3DViewportProps> = ({
           if (sx < 10 || sx > width - 10 || sy < 10 || sy > height - 10) continue;
           const label = room.shortName;
           const tw = ctx.measureText(label).width;
-          ctx.fillStyle = 'rgba(20, 18, 16, 0.72)';
+          ctx.fillStyle = isClay ? 'rgba(255, 255, 255, 0.88)' : 'rgba(20, 18, 16, 0.72)';
           ctx.fillRect(sx - tw * 0.5 - 5, sy - 8, tw + 10, 16);
-          ctx.fillStyle = '#f5f5f4';
+          if (isClay || isSketchUp) {
+            ctx.strokeStyle = isClay ? '#16181a' : 'rgba(255,255,255,0.22)';
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(sx - tw * 0.5 - 5, sy - 8, tw + 10, 16);
+          }
+          ctx.fillStyle = isClay ? '#18181b' : '#f5f5f4';
           ctx.fillText(label, sx, sy + 0.5);
         }
       }

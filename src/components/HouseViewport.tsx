@@ -19,6 +19,7 @@ import { Software3DViewport } from './Software3DViewport';
 
 export type ViewMode = 'walk' | 'orbit' | 'plan';
 export type LightingPreset = 'morning' | 'noon' | 'evening';
+export type RenderStyle = 'sketchup' | 'clay' | 'realistic';
 
 export interface VisitorPose {
   planX: number;
@@ -45,6 +46,7 @@ interface HouseViewportProps {
   onViewModeChange: (mode: ViewMode) => void;
   showRoof: boolean;
   lighting: LightingPreset;
+  renderStyle: RenderStyle;
   walkInputRef: React.MutableRefObject<WalkInputState>;
   actionsRef: React.MutableRefObject<HouseViewportActions | null>;
   onPoseUpdate: (pose: VisitorPose) => void;
@@ -111,6 +113,7 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
   onViewModeChange,
   showRoof,
   lighting,
+  renderStyle,
   walkInputRef,
   actionsRef,
   onPoseUpdate,
@@ -125,6 +128,7 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
   const viewModeRef = useRef<ViewMode>(viewMode);
   const showRoofRef = useRef<boolean>(showRoof);
   const lightingRef = useRef<LightingPreset>(lighting);
+  const renderStyleRef = useRef<RenderStyle>(renderStyle);
   const onViewModeChangeRef = useRef(onViewModeChange);
   const onPoseUpdateRef = useRef(onPoseUpdate);
   const onDoorHoverRef = useRef(onDoorHover);
@@ -133,6 +137,7 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
   viewModeRef.current = viewMode;
   showRoofRef.current = showRoof;
   lightingRef.current = lighting;
+  renderStyleRef.current = renderStyle;
   onViewModeChangeRef.current = onViewModeChange;
   onPoseUpdateRef.current = onPoseUpdate;
   onDoorHoverRef.current = onDoorHover;
@@ -145,7 +150,7 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
     const modeChanged = prevViewModeRef.current !== viewMode;
     prevViewModeRef.current = viewMode;
     triggerSyncRef.current?.(modeChanged);
-  }, [viewMode, showRoof, lighting]);
+  }, [viewMode, showRoof, lighting, renderStyle]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -260,6 +265,74 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
     const furniture = buildFurniture(scene, mats);
     const allColliders: ColliderBox[] = [...house.colliders, ...furniture.colliders];
 
+    // SketchUp Ink Edges & Clay Paper Materials
+    const sketchEdgeGeos: THREE.EdgesGeometry[] = [];
+    const sketchEdgeLines: THREE.LineSegments[] = [];
+    const sketchEdgeMat = new THREE.LineBasicMaterial({
+      color: 0x1b1d1f,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const clayMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f3ef,
+      roughness: 0.94,
+      metalness: 0.0,
+    });
+    const clayGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xbdd4e7,
+      roughness: 0.25,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const originalMats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    const glassMeshes = new Set<THREE.Mesh>();
+
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.geometry.type === 'SphereGeometry' || obj.geometry.type === 'RingGeometry') return;
+      const mat = obj.material;
+      const isTransparent = !Array.isArray(mat) && Boolean((mat as THREE.Material).transparent);
+      originalMats.set(obj, mat);
+      if (isTransparent) {
+        glassMeshes.add(obj);
+      }
+      // Build crisp architectural crease lines (SketchUp style)
+      if (!isTransparent || (mat as THREE.Material).opacity > 0.2) {
+        const threshold = obj.geometry.type === 'CylinderGeometry' ? 42 : 24;
+        const edgesGeo = new THREE.EdgesGeometry(obj.geometry, threshold);
+        sketchEdgeGeos.push(edgesGeo);
+        const line = new THREE.LineSegments(edgesGeo, sketchEdgeMat);
+        line.raycast = () => {};
+        line.renderOrder = 2;
+        obj.add(line);
+        sketchEdgeLines.push(line);
+      }
+    });
+
+    // Classic SketchUp RGB Origin Axes (Red X, Blue Y up, Green Z depth)
+    const sketchAxesGroup = new THREE.Group();
+    const axisGeos: THREE.BufferGeometry[] = [];
+    const axisMats: THREE.LineBasicMaterial[] = [];
+    const addSketchAxis = (a: [number, number, number], b: [number, number, number], color: number, opacity: number) => {
+      const g = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(a[0], a[1], a[2]),
+        new THREE.Vector3(b[0], b[1], b[2]),
+      ]);
+      const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+      axisGeos.push(g);
+      axisMats.push(m);
+      sketchAxesGroup.add(new THREE.Line(g, m));
+    };
+    const axY = 0.03;
+    addSketchAxis([0, axY, 0], [16, axY, 0], 0xdc2626, 0.9);
+    addSketchAxis([-16, axY, 0], [0, axY, 0], 0xdc2626, 0.35);
+    addSketchAxis([0, axY, 0], [0, axY, 14], 0x16a34a, 0.9);
+    addSketchAxis([0, axY, -14], [0, axY, 0], 0x16a34a, 0.35);
+    addSketchAxis([0, 0, 0], [0, 8, 0], 0x2563eb, 0.85);
+    scene.add(sketchAxesGroup);
+
     // Add closed-door colliders dynamically linked by doorId
     for (const [id, ctrl] of house.doorControllers) {
       const def = ctrl.def;
@@ -361,10 +434,45 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
       }
     };
 
+    const applyRenderStyle = (style: RenderStyle, mode: ViewMode, lightingPreset: LightingPreset) => {
+      const showInkEdges = style !== 'realistic';
+      sketchEdgeMat.opacity = style === 'clay' ? 0.88 : 0.7;
+      sketchEdgeMat.color.setHex(style === 'clay' ? 0x16181a : 0x1f2226);
+      for (let i = 0; i < sketchEdgeLines.length; i++) {
+        sketchEdgeLines[i].visible = showInkEdges;
+      }
+      sketchAxesGroup.visible = style !== 'realistic' && mode !== 'walk';
+
+      // Swap clay paper materials cleanly
+      for (const [mesh, orig] of originalMats) {
+        if (style === 'clay') {
+          mesh.material = glassMeshes.has(mesh) ? clayGlassMat : clayMat;
+        } else {
+          mesh.material = orig;
+        }
+      }
+
+      if (style === 'clay' && lightingPreset !== 'evening') {
+        scene.background = new THREE.Color(0xf6f5f1);
+        (scene.fog as THREE.Fog).color.setHex(0xf6f5f1);
+        scene.environmentIntensity = 0.22;
+        renderer.toneMappingExposure = 1.06;
+      } else if (style === 'sketchup' && lightingPreset !== 'evening') {
+        scene.background = new THREE.Color(0xe6eff5);
+        (scene.fog as THREE.Fog).color.setHex(0xe6eff5);
+        scene.environmentIntensity = 0.28;
+        renderer.toneMappingExposure = 1.15;
+      } else {
+        scene.environmentIntensity = 0.45;
+        renderer.toneMappingExposure = 1.12;
+      }
+    };
+
     const syncModeAndCamera = (immediate = false, moveCamera = true) => {
       const mode = viewModeRef.current;
       house.roofGroup.visible = mode === 'walk' ? true : showRoofRef.current;
       applyLighting(lightingRef.current);
+      applyRenderStyle(renderStyleRef.current, mode, lightingRef.current);
 
       if (moveCamera) {
         if (mode === 'walk') {
@@ -859,6 +967,12 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
 
       ringGeo.dispose();
       ringMat.dispose();
+      sketchEdgeGeos.forEach((g) => g.dispose());
+      sketchEdgeMat.dispose();
+      axisGeos.forEach((g) => g.dispose());
+      axisMats.forEach((m) => m.dispose());
+      clayMat.dispose();
+      clayGlassMat.dispose();
       envTex.dispose();
       furniture.dispose();
       house.dispose();
@@ -876,6 +990,7 @@ export const HouseViewport: React.FC<HouseViewportProps> = ({
         viewMode={viewMode}
         showRoof={showRoof}
         lighting={lighting}
+        renderStyle={renderStyle}
         walkInputRef={walkInputRef}
         actionsRef={actionsRef}
         onPoseUpdate={onPoseUpdate}

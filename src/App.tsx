@@ -14,6 +14,7 @@ import {
   Layers,
   Map as MapIcon,
   Moon,
+  PenTool,
   RotateCcw,
   Sun,
   Sunrise,
@@ -24,6 +25,7 @@ import {
   HouseViewport,
   HouseViewportActions,
   LightingPreset,
+  RenderStyle,
   ViewMode,
   VisitorPose,
   WalkInputState,
@@ -37,6 +39,7 @@ export default function App() {
   const [showRoof, setShowRoof] = useState(false);
   const [doorsOpen, setDoorsOpen] = useState(true);
   const [lighting, setLighting] = useState<LightingPreset>('noon');
+  const [renderStyle, setRenderStyle] = useState<RenderStyle>('sketchup');
   const [hudHidden, setHudHidden] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [showOriginalPlan, setShowOriginalPlan] = useState(false);
@@ -93,6 +96,7 @@ export default function App() {
         onViewModeChange={setViewMode}
         showRoof={showRoof}
         lighting={lighting}
+        renderStyle={renderStyle}
         walkInputRef={walkInputRef}
         actionsRef={actionsRef}
         onPoseUpdate={setPose}
@@ -134,7 +138,11 @@ export default function App() {
           <p className="mt-0.5 text-[11px] text-stone-400 truncate">
             {viewMode === 'walk'
               ? pose.room.details
-              : 'Béton brut · Pin clair · Lin blanc · Cliquez sur une pièce pour entrer'}
+              : renderStyle === 'sketchup'
+              ? 'Style SketchUp · Arêtes encrées · Béton brut, pin clair & lin blanc'
+              : renderStyle === 'clay'
+              ? 'Style Croquis blanc · Maquette papier & lignes d’architecture'
+              : 'Rendu réaliste · Béton brut · Pin clair · Lin blanc · Lumière douce'}
           </p>
 
           <div className="mt-2.5 pt-2 border-t border-stone-800 flex items-center gap-3 text-xs">
@@ -247,7 +255,7 @@ export default function App() {
 
       {/* Unified Collapsible Bottom Control Dock */}
       <div
-        className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(940px,95vw)] transition-transform duration-250 ease-out ${
+        className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(1080px,96vw)] transition-transform duration-250 ease-out ${
           hudHidden ? 'translate-y-[calc(100%+18px)]' : 'translate-y-0'
         }`}
       >
@@ -334,13 +342,45 @@ export default function App() {
               </button>
             </div>
 
-            {/* Navigation Help (Desktop Walk Mode) */}
-            <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-stone-400">
-              {viewMode === 'walk' ? (
-                <span>Glisser pour regarder · ZQSD / Flèches ou clic au sol pour marcher</span>
-              ) : (
-                <span>Glisser pour orbiter · Molette pour zoomer · Clic sur une pièce pour visiter</span>
-              )}
+            {/* Render Style Switcher (SketchUp / Croquis / Rendu) */}
+            <div className="flex items-center gap-0.5 bg-stone-900 p-0.5 rounded-lg border border-stone-800">
+              <button
+                type="button"
+                onClick={() => setRenderStyle('sketchup')}
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  renderStyle === 'sketchup'
+                    ? 'bg-sky-500 text-stone-950'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+                title="Style SketchUp couleur avec arêtes encrées et axes RGB"
+              >
+                <PenTool className="w-3 h-3" />
+                <span>SketchUp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenderStyle('clay')}
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  renderStyle === 'clay'
+                    ? 'bg-stone-100 text-stone-950'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+                title="Style croquis maquette blanche (lignes noires sur papier)"
+              >
+                <span>Croquis</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenderStyle('realistic')}
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  renderStyle === 'realistic'
+                    ? 'bg-amber-500 text-stone-950'
+                    : 'text-stone-300 hover:text-white'
+                }`}
+                title="Rendu matériaux doux sans traits noirs"
+              >
+                <span>Rendu</span>
+              </button>
             </div>
 
             {/* Doors, Roof & Lighting Presets */}
