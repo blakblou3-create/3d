@@ -1,0 +1,6 @@
+{
+  "name": "Villa L · Visite 3D Interactive",
+  "description": "Maquette 3D interactive et visite pièce par pièce d'une maison en L de 3 chambres avec garage, fidèle au plan d'architecte.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
